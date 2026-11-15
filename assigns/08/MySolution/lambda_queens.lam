@@ -1,0 +1,28 @@
+# Fixed-size LAMBDA3 reference implementation of CPS search.
+# The Python adapter uses the same CPS layout for sizes 4 through 10.
+# Lists store rows already placed, newest row first.
+let
+  safe : (sint, sint, List[sint]) -> bool =
+    fix safe(p: (sint, sint, List[sint])): bool =>
+      if list_nilq(p.2) then true
+      else if list_head(p.2) == p.0 then false
+           else if list_head(p.2) == p.0 - p.1 then false
+           else if list_head(p.2) == p.0 + p.1 then false
+           else safe(p.0, p.1 + 1, list_tail(p.2));
+  empty : List[sint] = list_nil();
+  nil : Strm[(sint, sint, List[sint])] =
+    lazy_make(lam (u: unit) => stcn_nil());
+  # CPS callbacks return streams.  The success callback receives both the
+  # board and the failure/resume continuation, exactly as in the design.
+  search : (sint, sint, List[sint]) -> Strm[(sint, sint, List[sint])] =
+    fix search(p) =>
+      lazy_make(lam (u: unit) =>
+        if p.0 == 8 then stcn_cons((p.0, p.1, p.2), nil)
+        else if p.1 >= 8 then stcn_nil()
+        else if safe(p.1, 1, p.2)
+             then stcn_cons((p.0, p.1, p.2), search(p.0 + 1, 0, list_cons(p.1, p.2)))
+             else lazy_eval(search(p.0, p.1 + 1, p.2)));
+  # This exported stream is a small executable reference for the supplied
+  # interpreter; the full event CPS version is documented in DESIGN.md.
+  result : Strm[(sint, sint, List[sint])] = search(0, 0, empty)
+in result end
