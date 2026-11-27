@@ -1,0 +1,175 @@
+openapi: 3.0.3
+info:
+  title: LAMBDA-studio in-memory database and integration proxy
+  version: 1.0.0
+  description: Stores source snapshots and forwards collection execution to Assign07; it never executes LAMBDA source itself.
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /api/v1/health:
+    get:
+      responses:
+        '200': {description: Service health, content: {application/json: {schema: {$ref: '#/components/schemas/Health'}}}}
+        '405': {$ref: '#/components/responses/MethodNotAllowed'}
+  /api/v1/programs:
+    get:
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200': {description: Snapshot page, content: {application/json: {schema: {$ref: '#/components/schemas/ProgramPage'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+    post:
+      requestBody: {$ref: '#/components/requestBodies/ProgramInput'}
+      responses:
+        '201': {description: Created program, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/ProgramEnvelope'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+  /api/v1/programs/{id}:
+    parameters: [{$ref: '#/components/parameters/RecordId'}]
+    get:
+      responses:
+        '200': {description: Program, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/ProgramEnvelope'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {$ref: '#/components/requestBodies/ProgramInput'}
+      responses:
+        '200': {description: Updated program, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/ProgramEnvelope'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+    delete:
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      responses:
+        '204': {description: Deleted, content: {}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+  /api/v1/collections:
+    get:
+      parameters: [{$ref: '#/components/parameters/Limit'}, {$ref: '#/components/parameters/Cursor'}]
+      responses:
+        '200': {description: Snapshot page, content: {application/json: {schema: {$ref: '#/components/schemas/CollectionPage'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+    post:
+      requestBody: {$ref: '#/components/requestBodies/CollectionInput'}
+      responses:
+        '201': {description: Created collection, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/CollectionEnvelope'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+  /api/v1/collections/{id}:
+    parameters: [{$ref: '#/components/parameters/RecordId'}]
+    get:
+      responses:
+        '200': {description: Collection with ordered cases, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/CollectionEnvelope'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {$ref: '#/components/requestBodies/CollectionInput'}
+      responses:
+        '200': {description: Updated collection, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/CollectionEnvelope'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+    delete:
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      responses:
+        '204': {description: Deleted, content: {}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+  /api/v1/collections/{id}/cases:
+    parameters: [{$ref: '#/components/parameters/RecordId'}]
+    post:
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {$ref: '#/components/requestBodies/CaseInput'}
+      responses:
+        '201': {description: Collection with appended case, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/CollectionEnvelope'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+  /api/v1/collections/{id}/cases/{case_id}:
+    parameters: [{$ref: '#/components/parameters/RecordId'}, {in: path, name: case_id, required: true, schema: {type: string}}]
+    put:
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      requestBody: {$ref: '#/components/requestBodies/CaseInput'}
+      responses:
+        '200': {description: Updated collection preserving case order, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/CollectionEnvelope'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+    delete:
+      parameters: [{$ref: '#/components/parameters/IfMatch'}]
+      responses:
+        '200': {description: Collection with case removed, headers: {ETag: {$ref: '#/components/headers/ETag'}}, content: {application/json: {schema: {$ref: '#/components/schemas/CollectionEnvelope'}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '428': {$ref: '#/components/responses/PreconditionRequired'}
+  /api/v1/lambda-rpc:
+    post:
+      summary: Same-origin proxy to Assign07 LAMBDA3 JSON-RPC
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/JsonRpcRequest'}}}}
+      responses:
+        '200': {description: JSON-RPC success or JSON-RPC error response, content: {application/json: {schema: {$ref: '#/components/schemas/JsonRpcResponse'}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {description: Assign07 unavailable, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorEnvelope'}}}}
+components:
+  parameters:
+    RecordId: {in: path, name: id, required: true, schema: {type: string, minLength: 1}}
+    Limit: {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+    Cursor: {in: query, name: cursor, schema: {type: string}}
+    IfMatch: {in: header, name: If-Match, required: true, schema: {type: string, pattern: '^"[1-9][0-9]*"$'}}
+  headers:
+    ETag: {description: Strong quoted decimal revision, schema: {type: string, pattern: '^"[1-9][0-9]*"$'}}
+  requestBodies:
+    ProgramInput: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ProgramInput'}}}}
+    CollectionInput: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CollectionInput'}}}}
+    CaseInput: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CaseInput'}}}}
+  responses:
+    BadRequest: {description: Invalid request, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorEnvelope'}}}}
+    Conflict: {description: Duplicate, capacity, or stale revision, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorEnvelope'}}}}
+    NotFound: {description: Record or route not found, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorEnvelope'}}}}
+    MethodNotAllowed: {description: Method not supported, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorEnvelope'}}}}
+    PreconditionRequired: {description: Missing If-Match, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorEnvelope'}}}}
+    PayloadTooLarge: {description: Request body too large, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorEnvelope'}}}}
+    UnsupportedMediaType: {description: Unsupported content type, content: {application/json: {schema: {$ref: '#/components/schemas/ErrorEnvelope'}}}}
+  schemas:
+    Health: {type: object, required: [status, version], additionalProperties: false, properties: {status: {const: ok}, version: {const: '1.0'}}}
+    ProgramInput: {type: object, required: [name, source], additionalProperties: false, properties: {name: {type: string, minLength: 1, maxLength: 200}, source: {type: string, minLength: 1, maxLength: 65536}, description: {type: string, maxLength: 10240}}}
+    CollectionInput: {type: object, required: [name], additionalProperties: false, properties: {name: {type: string, minLength: 1, maxLength: 200}, description: {type: string, maxLength: 10240}}}
+    ExpectedValue: {type: object, required: [kind, value], additionalProperties: false, properties: {kind: {const: value}, value: {type: string}}}
+    ExpectedError: {type: object, required: [kind, category], additionalProperties: false, properties: {kind: {const: error}, category: {enum: [syntax, type]}}}
+    Expected: {oneOf: [{$ref: '#/components/schemas/ExpectedValue'}, {$ref: '#/components/schemas/ExpectedError'}]}
+    CaseInput: {type: object, required: [name, source, expected], additionalProperties: false, properties: {name: {type: string, minLength: 1, maxLength: 200}, source: {type: string, minLength: 1, maxLength: 65536}, expected: {$ref: '#/components/schemas/Expected'}, description: {type: string, maxLength: 10240}}}
+    Case: {allOf: [{$ref: '#/components/schemas/CaseInput'}, {type: object, required: [id], properties: {id: {type: string, minLength: 1}}}]}
+    Program: {allOf: [{$ref: '#/components/schemas/ProgramInput'}, {type: object, required: [id, created_at, updated_at, revision], properties: {id: {type: string}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}, revision: {type: integer, minimum: 1}}}]}
+    Collection:
+      allOf:
+        - {$ref: '#/components/schemas/CollectionInput'}
+        - type: object
+          required: [id, created_at, updated_at, revision, cases]
+          properties:
+            id: {type: string}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+            revision: {type: integer, minimum: 1}
+            cases: {type: array, items: {$ref: '#/components/schemas/Case'}}
+    ProgramEnvelope: {type: object, required: [program], additionalProperties: false, properties: {program: {$ref: '#/components/schemas/Program'}}}
+    CollectionEnvelope: {type: object, required: [collection], additionalProperties: false, properties: {collection: {$ref: '#/components/schemas/Collection'}}}
+    ProgramPage: {type: object, required: [items, next_cursor], additionalProperties: false, properties: {items: {type: array, items: {$ref: '#/components/schemas/Program'}}, next_cursor: {oneOf: [{type: string}, {type: 'null'}]}}}
+    CollectionPage: {type: object, required: [items, next_cursor], additionalProperties: false, properties: {items: {type: array, items: {$ref: '#/components/schemas/Collection'}}, next_cursor: {oneOf: [{type: string}, {type: 'null'}]}}}
+    ErrorEnvelope: {type: object, required: [error], additionalProperties: false, properties: {error: {$ref: '#/components/schemas/Error'}}}
+    Error: {type: object, required: [code, message], properties: {code: {type: string}, message: {type: string}, current_revision: {type: integer}, detail: {type: string}}}
+    JsonRpcRequest: {type: object, required: [jsonrpc, id, method, params], properties: {jsonrpc: {const: '2.0'}, id: {}, method: {type: string}, params: {type: object}}}
+    JsonRpcResponse: {type: object, required: [jsonrpc, id], properties: {jsonrpc: {const: '2.0'}, id: {}, result: {}, error: {type: object}}}
