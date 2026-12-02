@@ -420,6 +420,7 @@ Submit under `MySolution/`:
 - `AI-TRANSCRIPT.md`.
 - A project explanation report, either as `EXPLANATION.md` or a clearly
   labeled section in `README.md`, and a live walkthrough or presentation.
+  Students must prepare slides for the presentation.
 
 Do not submit virtual environments, caches, installed dependencies, database
 files, test credentials, or secrets. Do not claim security or recovery
