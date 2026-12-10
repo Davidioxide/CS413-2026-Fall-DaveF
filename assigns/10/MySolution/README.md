@@ -39,8 +39,18 @@ use `tools/backup_restore.py` for safe online backups. Keep backups outside
 `data/` and never include environment files, keys, or raw sessions.
 
 ```sh
-make test
-python tools/backup_restore.py --help
+make setup       # create/update .venv and install dependencies
+make run         # start the local Flask service
+make test        # run all automated tests
+make integrity   # validate the live SQLite database
+make backup      # create and validate an online SQLite backup
+make clean       # remove caches/intermediate files; preserve data
+make clean-all   # clean plus remove .venv; preserve data
 ```
+
+`clean` removes Python bytecode caches, pytest coverage/cache output, generated
+build contents, and SQLite WAL/SHM temporary files. It does not remove
+`data/lambda_studio.sqlite3`. `clean-all` also removes the local virtual
+environment; run `make setup` afterward to recreate it.
 
 See [API.md](API.md), [openapi.yaml](openapi.yaml), and [TESTING.md](TESTING.md).

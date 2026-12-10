@@ -1,6 +1,6 @@
 # Test and verification record
 
-Run `python -m pytest -q` from this directory. Each concern is maintained in a
+Run `make test` from this directory. Each concern is maintained in a
 separate test module; the suites exercise the REST
 contract through Flask's HTTP test client; all records are created through the
 public API and no external service is needed for this database-only suite.
@@ -34,7 +34,9 @@ The focused suites are:
 | `test_rpc.py` | Public JSON-RPC health, parameter validation, unknown methods |
 | `test_api.py` | Basic authenticated HTTP and persistence smoke tests |
 
-Run the full suite with `python -m pytest -q`. Python compilation and
+Run the full suite with `make test`. `make clean` removes test caches and
+intermediate artifacts without deleting the live database; `make clean-all`
+also removes `.venv`, requiring `make setup` before the next test run. Python compilation and
 `node --check studio/app.js` are additional static checks. The LAMBDA3
 integration demo remains separate because it requires the real Assign07
 interpreter.
