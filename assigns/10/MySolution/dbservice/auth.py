@@ -84,8 +84,8 @@ class Auth:
         raw = secrets.token_urlsafe(32); session = next((value for value in session_cookie_values() if value), None)
         db = self.db(); t = now()
         if session:
-            row = db.execute("SELECT id,expires_at,revoked FROM sessions WHERE token_hash=?", (digest(session),)).fetchone()
-            active = row and not row["revoked"] and datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00")) > t
+            row = db.execute("SELECT id,expires_at,last_activity,revoked FROM sessions WHERE token_hash=?", (digest(session),)).fetchone()
+            active = row and not row["revoked"] and datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00")) > t and (t - datetime.fromisoformat(row["last_activity"].replace("Z", "+00:00"))).total_seconds() < 1800
             if active:
                 db.execute("UPDATE sessions SET csrf_hash=? WHERE id=?", (digest(raw), row["id"])); db.commit(); db.close(); return raw
         db.execute("DELETE FROM csrf_contexts WHERE expires_at < ?", (iso(t),)); db.execute("INSERT INTO csrf_contexts VALUES (?,?,?)", (digest(raw), iso(t), iso(t+timedelta(minutes=10)))); db.commit(); db.close(); return raw

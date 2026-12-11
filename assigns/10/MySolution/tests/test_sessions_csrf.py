@@ -62,6 +62,21 @@ def test_login_after_reopening_with_existing_session_cookie(client):
     assert response.status_code == 200
 
 
+def test_login_after_idle_session_expiry_gets_anonymous_csrf_context(client):
+    signed_in(client, "idle-user", "idle-user-password")
+    store = client.application.extensions["database_store"]
+    db = store.connect()
+    db.execute("UPDATE sessions SET last_activity=?", ("2000-01-01T00:00:00Z",))
+    db.commit(); db.close()
+    token = client.get("/api/v1/auth/csrf").get_json()["csrf_token"]
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": "idle-user", "password": "idle-user-password"},
+        headers={"X-CSRF-Token": token},
+    )
+    assert response.status_code == 200
+
+
 def test_wrong_origin_is_rejected(client):
     token = signed_in(client)
     response = client.post(
