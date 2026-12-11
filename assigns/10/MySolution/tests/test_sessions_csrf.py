@@ -9,10 +9,10 @@ def test_loopback_cookie_names_and_flags(client):
     assert "csrf=" in csrf_cookie
     assert "Secure" not in csrf_cookie
     token = response.get_json()["csrf_token"]
-    register(client, "cookieuser", "password1")
+    register(client, "cookieuser", "cookie-user-password")
     response = client.post(
         "/api/v1/auth/login",
-        json={"username": "cookieuser", "password": "password1"},
+        json={"username": "cookieuser", "password": "cookie-user-password"},
         headers={"X-CSRF-Token": token},
     )
     session_cookie = response.headers["Set-Cookie"]
@@ -39,6 +39,29 @@ def test_csrf_bootstrap_refreshes_token_for_existing_session(client):
     assert response.status_code == 201
 
 
+def test_pre_auth_login_accepts_valid_synchronizer_token_without_stale_cookie(client):
+    register(client, "stale-cookie-user", "stale-cookie-password")
+    token = csrf(client)
+    client.delete_cookie("csrf")
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": "stale-cookie-user", "password": "stale-cookie-password"},
+        headers={"X-CSRF-Token": token},
+    )
+    assert response.status_code == 200
+
+
+def test_login_after_reopening_with_existing_session_cookie(client):
+    signed_in(client, "reopen-user", "reopen-user-password")
+    token = client.get("/api/v1/auth/csrf").get_json()["csrf_token"]
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": "reopen-user", "password": "reopen-user-password"},
+        headers={"X-CSRF-Token": token},
+    )
+    assert response.status_code == 200
+
+
 def test_wrong_origin_is_rejected(client):
     token = signed_in(client)
     response = client.post(
@@ -49,6 +72,17 @@ def test_wrong_origin_is_rejected(client):
     assert response.status_code == 403
 
 
+def test_loopback_origin_alias_is_allowed(client):
+    token = signed_in(client, "loopbackalias", "loopback-alias-password")
+    response = client.post(
+        "/api/v1/programs",
+        json={"name": "local", "source": "1"},
+        headers={"X-CSRF-Token": token, "Origin": "http://127.0.0.1:5000"},
+        base_url="http://localhost:5000",
+    )
+    assert response.status_code == 201
+
+
 def test_logout_revokes_session(client):
     token = signed_in(client)
     response = client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": token})
@@ -57,11 +91,11 @@ def test_logout_revokes_session(client):
 
 
 def test_password_change_rotates_current_session(client):
-    token = signed_in(client, "changeuser", "oldpass1")
+    token = signed_in(client, "changeuser", "old-password-01")
     old_cookie = client.get_cookie("session").value
     response = client.put(
         "/api/v1/auth/password",
-        json={"current_password": "oldpass1", "new_password": "newpass1"},
+        json={"current_password": "old-password-01", "new_password": "new-password-01"},
         headers={"X-CSRF-Token": token},
     )
     assert response.status_code == 200

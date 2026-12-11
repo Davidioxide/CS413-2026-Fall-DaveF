@@ -177,11 +177,15 @@ class DatabaseService:
                 # alter records already promised to this cursor chain.
                 snapshot_id = secrets.token_urlsafe(18)
                 snapshot = tuple(self._copy(records[key]) for key in sorted(records))
+                self.store.snapshots[snapshot_id] = snapshot
+                self.store.snapshot_owners[snapshot_id] = self.owner_id
                 offset = 0
             else:
                 if len(cursor) > 256 or cursor not in self.store.cursors:
                     raise ApiError(400, "invalid_request", "The cursor is invalid or belongs to an expired service session.") from None
-                snapshot_id, offset = self.store.cursors[cursor]
+                snapshot_id, offset, cursor_owner = self.store.cursors[cursor]
+                if cursor_owner != self.owner_id or self.store.snapshot_owners.get(snapshot_id) != self.owner_id:
+                    raise ApiError(400, "invalid_request", "The cursor is invalid or belongs to another account.")
                 snapshot = self.store.snapshots[snapshot_id]
             page = [self._copy(row) for row in snapshot[offset : offset + limit]]
             next_offset = offset + len(page)
@@ -189,5 +193,5 @@ class DatabaseService:
             if next_offset < len(snapshot):
                 self.store.snapshots[snapshot_id] = snapshot
                 next_cursor = secrets.token_urlsafe(24)
-                self.store.cursors[next_cursor] = (snapshot_id, next_offset)
+                self.store.cursors[next_cursor] = (snapshot_id, next_offset, self.owner_id)
             return {"items": page, "next_cursor": next_cursor}

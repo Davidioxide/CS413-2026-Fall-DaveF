@@ -1,20 +1,100 @@
 openapi: 3.1.0
 info:
-  title: LAMBDA-studio In-Memory Database API
+  title: Password-authenticated LAMBDA-studio API
   version: 1.0.0
-  description: Process-local REST service for programs and test collections.
+  description: Durable per-account REST service for programs and test collections. Unsafe requests require X-CSRF-Token and same-origin Origin validation.
 servers:
   - url: http://127.0.0.1:5000
+security:
+  - sessionCookie: []
 paths:
   /api/v1/health:
     get:
       operationId: health
+      security: []
       responses:
         '200':
           description: Service health
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Health'}
+  /api/v1/auth/csrf:
+    get:
+      operationId: csrfBootstrap
+      security: []
+      responses:
+        '200':
+          description: CSRF token bootstrap
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [csrf_token]
+                properties: {csrf_token: {type: string}}
+  /api/v1/auth/register:
+    post:
+      operationId: register
+      security: []
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AuthInput'}}}
+      responses:
+        '201': {description: Generic registration acknowledgement}
+        '400': {$ref: '#/components/responses/ApiError'}
+        '403': {$ref: '#/components/responses/ApiError'}
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      security: []
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AuthInput'}}}
+      responses:
+        '200': {description: Session cookie and session-bound CSRF token}
+        '401': {$ref: '#/components/responses/ApiError'}
+        '403': {$ref: '#/components/responses/ApiError'}
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      responses:
+        '200': {description: Session revoked}
+        '401': {$ref: '#/components/responses/ApiError'}
+        '403': {$ref: '#/components/responses/ApiError'}
+  /api/v1/auth/me:
+    get:
+      operationId: currentAccount
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Public account information}
+        '401': {$ref: '#/components/responses/ApiError'}
+  /api/v1/auth/password:
+    put:
+      operationId: changePassword
+      security: [{sessionCookie: []}]
+      parameters: [{$ref: '#/components/parameters/CsrfToken'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PasswordChange'}}}
+      responses:
+        '200': {description: Password changed and current session rotated}
+        '400': {$ref: '#/components/responses/ApiError'}
+        '401': {$ref: '#/components/responses/ApiError'}
+        '403': {$ref: '#/components/responses/ApiError'}
+  /rpc:
+    post:
+      operationId: lambdaRpc
+      security: []
+      description: Public Assign07 JSON-RPC endpoint. It does not access accounts or library records. See Assig07/RPC.md for methods, limits, and envelopes.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object}}}
+      responses:
+        '200': {description: JSON-RPC result or error envelope}
+        '204': {description: Notification with no response}
   /api/v1/programs:
     get:
       operationId: listPrograms
@@ -165,6 +245,11 @@ paths:
         '409': {$ref: '#/components/responses/ApiError'}
         '428': {$ref: '#/components/responses/ApiError'}
 components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
   parameters:
     Id:
       name: id
@@ -187,6 +272,11 @@ components:
       in: query
       required: false
       schema: {type: string}
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: {type: string, minLength: 1}
   headers:
     ETag:
       description: Strong entity tag containing quoted decimal revision.
@@ -206,6 +296,20 @@ components:
       description: API error
       content: {application/json: {schema: {$ref: '#/components/schemas/ApiError'}}}
   schemas:
+    AuthInput:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string, minLength: 3, maxLength: 32, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{2,31}$'}
+        password: {type: string, minLength: 15, maxLength: 256}
+      additionalProperties: false
+    PasswordChange:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string, minLength: 15, maxLength: 256}
+        new_password: {type: string, minLength: 15, maxLength: 256}
+      additionalProperties: false
     Health:
       type: object
       required: [status, version]

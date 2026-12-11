@@ -1,183 +1,101 @@
-# LAMBDA-studio Database API
+# LAMBDA-studio API
 
-The service exposes a versioned REST API at `/api/v1` and the integrated
-Assign07 LAMBDA3 JSON-RPC API at `/rpc`. The REST API stores data in process
-memory only: client reloads do not clear records, but stopping the service
-does. The REST API stores source as text and does not parse or execute LAMBDA
-programs. `openapi.yaml` is the machine-readable OpenAPI 3.1 REST contract;
-the JSON-RPC contract is documented in [Assig07/RPC.md](Assig07/RPC.md).
+The application serves the studio and API from one origin. Library records are
+owned by the immutable account ID resolved from the server session; clients
+never submit an owner ID. SQLite is the durable source of truth. CRUD routes
+store LAMBDA source and expectations but never execute source.
 
-## Records and limits
+## Public and authenticated routes
 
-- A program has `id`, `name`, `source`, `description`, `created_at`,
-  `updated_at`, and positive integer `revision`.
-- A collection has `id`, `name`, `description`, `created_at`, `updated_at`,
-  positive integer `revision`, and ordered `cases`.
-- A case has an `id` unique within its collection, `name`, `source`, `expected`,
-  and `description`. Case source is a snapshot and is independent of programs.
-- Descriptions default to `""`. Names are trimmed before storage and must be
-  nonblank. Names are unique among programs, among collections, and within an
-  individual collection's cases. Comparisons are case-sensitive after trim.
-- Source is 1–100,000 Unicode characters. Names are at most 200 characters;
-  descriptions are at most 2,000. A collection holds at most 500 cases. The
-  service holds at most 10,000 total programs, collections, and cases.
-- List page size defaults to 50 and must be 1–100. IDs are opaque service-made
-  strings. Timestamps are UTC ISO 8601 strings ending in `Z`.
-
-Expected outcomes have exactly one of these forms:
-
-```json
-{"kind":"value","value":"720"}
-{"kind":"error","category":"syntax"}
-{"kind":"error","category":"type"}
-```
-
-The value is the exact formatted value returned by LAMBDA3. Syntax and type
-expectations match only the corresponding LAMBDA3 error categories. Network,
-timeout, and unexpected service failures never count as expected errors.
-
-## Route behavior
-
-Assign07 JSON-RPC methods are available by `POST /rpc` on this same server.
-They retain the Assign07 envelopes and behavior: `service.health`,
-`lambda.typecheck`, `lambda.interpret`, and `lambda.compile`. See
-[Assig07/RPC.md](Assig07/RPC.md) for method parameters and error codes.
-
-| Method | Route | Success |
+| Method | Route | Access and behavior |
 |---|---|---|
-| GET | `/api/v1/health` | `200`, service status and API version |
-| POST | `/api/v1/programs` | `201`, new program and ETag |
-| GET | `/api/v1/programs?limit=50&cursor=...` | `200`, full representations in `items` and `next_cursor` |
-| GET | `/api/v1/programs/{id}` | `200`, program and ETag |
-| PUT | `/api/v1/programs/{id}` | `200`, replace editable name/source/description; ETag required |
-| DELETE | `/api/v1/programs/{id}` | `204`; ETag required |
-| POST | `/api/v1/collections` | `201`, new empty collection and ETag |
-| GET | `/api/v1/collections?limit=50&cursor=...` | `200`, full collection representations and `next_cursor` |
-| GET | `/api/v1/collections/{id}` | `200`, collection with ordered cases and ETag |
-| PUT | `/api/v1/collections/{id}` | `200`, replace metadata only; cases/order remain unchanged; ETag required |
-| DELETE | `/api/v1/collections/{id}` | `204`; removes its cases; ETag required |
-| POST | `/api/v1/collections/{id}/cases` | `201`, append case; collection ETag required |
-| PUT | `/api/v1/collections/{id}/cases/{case_id}` | `200`, update case in place; parent ETag required |
-| DELETE | `/api/v1/collections/{id}/cases/{case_id}` | `200`, updated collection; parent ETag required |
+| GET | `/api/v1/health` | Public health response. |
+| GET | `/api/v1/auth/csrf` | Public CSRF bootstrap; returns `{csrf_token}` and sets a short-lived CSRF cookie. With a valid session it refreshes that session's token. |
+| POST | `/api/v1/auth/register` | Pre-auth, CSRF and Origin protected. Creates an account and returns a generic acknowledgement. |
+| POST | `/api/v1/auth/login` | Pre-auth, CSRF and Origin protected. Verifies credentials, sets an HttpOnly session cookie, and returns a session-bound CSRF token. |
+| POST | `/api/v1/auth/logout` | Authenticated, CSRF and Origin protected. Revokes the session and clears cookies. |
+| GET | `/api/v1/auth/me` | Authenticated. Returns only account ID and username. |
+| PUT | `/api/v1/auth/password` | Authenticated, CSRF and Origin protected. Verifies the current password, revokes other sessions, and rotates the current session. |
+| POST | `/rpc` | Public Assign07 JSON-RPC service; has no account or library access. |
 
-Create and update bodies omit server-managed IDs, timestamps, revisions, and
-case order. Unknown fields are rejected. Program bodies contain required
-`name` and `source`, plus optional `description`. Collection bodies contain
-required `name` and optional `description`. Case bodies contain required
-`name`, `source`, `expected`, and optional `description`.
+All program, collection, and case routes are authenticated. Missing, malformed,
+expired, or revoked sessions return JSON `401`; a valid session with an invalid
+CSRF token or origin returns `403`. A valid account requesting another
+account's record receives the same `404` as an unknown record.
 
-New records start at revision 1. Every successful update, including a case
-mutation, increments the containing record's revision exactly once and updates
-its `updated_at`. Delete checks the revision but does not increment it.
-Individual-record GETs and successful create/update responses return a strong
-ETag with the quoted decimal revision, such as
-`ETag: "3"`; send that exact string as `If-Match: "3"`. A missing record takes
-precedence over a missing precondition and returns 404. Existing records with
-no `If-Match` return 428. A stale value returns 409 and includes
-`current_revision`; it makes no change.
+## Session and CSRF contract
 
-List ordering is ascending opaque ID. The first page creates a complete
-in-memory snapshot. Each opaque random cursor maps to a snapshot and next-page
-offset held server-side; the token exposes neither IDs nor offsets. Later pages
-return the captured representations despite concurrent creation, update, or
-deletion. Cursor snapshots live until the process stops. Invalid cursors return
-400.
+The session identifier is an opaque 256-bit value stored only as a SHA-256
+verifier. HTTPS uses `__Host-session; Secure; HttpOnly; SameSite=Lax; Path=/`.
+Loopback HTTP development uses a narrowly scoped `session` cookie because
+browsers reject `__Host-` cookies without `Secure`. Session lifetime is 30
+minutes idle and 12 hours absolute. Session rows are durable and are revoked on
+logout and password change.
 
-Reads and mutations are protected by a repository transaction lock. Domain
-invariants, capacity and precondition checks, and each commit occur within one
-critical section. Request-shape validation runs before the service layer. A
-collection deletion removes all embedded cases. Program deletion does not
-affect case snapshots.
+The browser obtains a token from `GET /api/v1/auth/csrf` or the login/password
+response and sends it exactly as:
 
-## Errors
-
-Errors use `application/json` and this envelope:
-
-```json
-{"error":{"code":"revision_conflict","message":"The record changed since it was read.","current_revision":3}}
+```http
+X-CSRF-Token: <csrf_token>
 ```
 
-| HTTP | Codes | Meaning |
-|---:|---|---|
-| 400 | `invalid_request` | Invalid JSON, fields, IDs, cursor, or query parameters |
-| 404 | `record_not_found` | Missing route or record |
-| 405 | `method_not_allowed` | Known route, unsupported method |
-| 409 | `duplicate_name`, `revision_conflict`, `capacity_limit` | Uniqueness, stale revision, or capacity issue |
-| 413 | `invalid_request` | Source or HTTP body exceeds its limit |
-| 415 | `unsupported_media_type` | Body media type is not `application/json` |
-| 428 | `precondition_required` | Existing record mutation lacks `If-Match` |
-| 500 | `internal_error` | Unexpected failure; details are logged server-side only |
+For pre-authentication, the token is checked against a short-lived server-side
+CSRF context; the readable CSRF cookie is defense in depth and is not required
+when the synchronizer token itself is valid. Every state-changing request requires that header and an allowed same-origin
+`Origin` when supplied. Session cookies are never readable by JavaScript or
+placed in URLs/storage.
 
-## Examples
+Passwords are NFC-normalized, 15–256 Unicode code points, checked against the
+blocklist `passwordpassword`, `correct horse battery staple`,
+`letmein123456789`, and `qwertyuiopasdfgh`, and hashed with Argon2id using 19 MiB,
+two iterations, and one lane. Login, registration, and password changes use
+bounded account/client throttling.
 
-Create a program:
+## Library routes and invariants
+
+The retained Assign09 routes are:
+
+```text
+POST/GET  /api/v1/programs
+GET/PUT/DELETE /api/v1/programs/{id}
+POST/GET  /api/v1/collections
+GET/PUT/DELETE /api/v1/collections/{id}
+POST /api/v1/collections/{id}/cases
+PUT/DELETE /api/v1/collections/{id}/cases/{case_id}
+```
+
+Programs, collections, and cases retain their Assign09 schemas, validation,
+ETags, `If-Match`, revisions, duplicate-name rules, ordered cases, and atomic
+mutations. Names are trimmed and case-sensitive; source is limited to 100,000
+Unicode characters, descriptions to 2,000, names to 200, collections to 500
+cases, and each account to 10,000 total records. Page limits are 1–100,
+defaulting to 50.
+
+Cursor snapshots contain full representations and are bound to the account that
+created them. Cursor tokens are opaque and process-local; they expire on a
+service restart. IDs, timestamps, and revisions are server managed.
+
+## Error envelope and examples
+
+```json
+{"error":{"code":"authentication_required","message":"Sign in to continue."}}
+```
+
+Common statuses are `400` validation, `401` authentication, `403` CSRF/origin,
+`404` missing or foreign record, `409` duplicate/stale/capacity conflict,
+`413` request limit, `415` media type, `428` missing `If-Match`, and `500`
+internal error. API errors never redirect to HTML.
+
+Authenticated mutation example:
 
 ```http
 POST /api/v1/programs
+Cookie: session=<browser-managed-cookie>
+X-CSRF-Token: <session-bound-token>
 Content-Type: application/json
 
 {"name":"sum","source":"20 + 22"}
 ```
 
-```http
-HTTP/1.1 201 Created
-Content-Type: application/json
-ETag: "1"
-
-{"program":{"id":"opaque-id","name":"sum","source":"20 + 22","description":"","created_at":"2026-11-11T15:00:00.000Z","updated_at":"2026-11-11T15:00:00.000Z","revision":1}}
-```
-
-List and get use `GET /api/v1/programs?limit=50` and
-`GET /api/v1/programs/{id}`. List returns
-`{"items":[...],"next_cursor":null}`; get wraps the complete record in
-`{"program":...}` and returns its ETag.
-
-Update and delete are conditional:
-
-```http
-PUT /api/v1/programs/opaque-id
-If-Match: "1"
-Content-Type: application/json
-
-{"name":"sum","source":"21 + 21"}
-```
-
-The update returns `200`, revision 2, and `ETag: "2"`. Deleting the current
-version uses `DELETE /api/v1/programs/opaque-id` with `If-Match: "2"` and
-returns `204` with an empty body.
-
-List response example:
-
-```json
-{"items":[{"id":"opaque-id","name":"sum","source":"20 + 22","description":"","created_at":"2026-11-11T15:00:00.000Z","updated_at":"2026-11-11T15:00:00.000Z","revision":1}],"next_cursor":null}
-```
-
-Get response example (the response also has `ETag: "1"`):
-
-```json
-{"program":{"id":"opaque-id","name":"sum","source":"20 + 22","description":"","created_at":"2026-11-11T15:00:00.000Z","updated_at":"2026-11-11T15:00:00.000Z","revision":1}}
-```
-
-Update response example (with `ETag: "2"`):
-
-```json
-{"program":{"id":"opaque-id","name":"sum","source":"21 + 21","description":"","created_at":"2026-11-11T15:00:00.000Z","updated_at":"2026-11-11T15:00:00.000Z","revision":2}}
-```
-
-Delete response example:
-
-```http
-HTTP/1.1 204 No Content
-```
-
-Stale revision conflict:
-
-```json
-{"error":{"code":"revision_conflict","message":"The record changed since it was read.","current_revision":3}}
-```
-
-Invalid parameter example (`limit=0`):
-
-```json
-{"error":{"code":"invalid_request","message":"'limit' must be between 1 and 100."}}
-```
+The separate `/rpc` schemas, methods, limits, and examples are in
+[Assig07/RPC.md](Assig07/RPC.md).

@@ -2,7 +2,7 @@ PYTHON ?= .venv/bin/python
 PIP ?= .venv/bin/pip
 export PYTHONPATH := .
 
-.PHONY: setup test run backup integrity clean clean-all
+.PHONY: setup test run backup restore integrity clean clean-all
 
 setup:
 	@test -x .venv/bin/python || python3 -m venv .venv
@@ -23,6 +23,11 @@ backup:
 integrity:
 	$(MAKE) setup
 	$(PYTHON) tools/db_admin.py check --database "$${DATABASE_PATH:-data/lambda_studio.sqlite3}"
+
+restore:
+	$(MAKE) setup
+	@test -n "$${BACKUP_PATH:-}" || (echo 'Set BACKUP_PATH to a validated SQLite backup.'; exit 1)
+	$(PYTHON) tools/db_admin.py restore --database "$${DATABASE_PATH:-data/lambda_studio.sqlite3}" --source "$${BACKUP_PATH}" --force
 
 # Remove generated caches and intermediate files, but preserve the live database.
 clean:

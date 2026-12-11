@@ -8,6 +8,10 @@ import json
 import secrets
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from http.cookiejar import CookieJar
+from urllib.request import build_opener, HTTPCookieProcessor
+
+HTTP = build_opener(HTTPCookieProcessor(CookieJar()))
 
 
 def call_json(url: str, *, method: str = "GET", body: dict | None = None, headers: dict | None = None):
@@ -17,7 +21,7 @@ def call_json(url: str, *, method: str = "GET", body: dict | None = None, header
         request_headers["Content-Type"] = "application/json"
     request = Request(url, data=data, headers=request_headers, method=method)
     try:
-        with urlopen(request, timeout=15) as response:
+        with HTTP.open(request, timeout=15) as response:
             raw = response.read()
             return response.status, json.loads(raw) if raw else None, response.headers.get("ETag")
     except HTTPError as error:
@@ -50,9 +54,28 @@ def main() -> int:
     collection_id = None
     passed = True
     try:
+        csrf_status, csrf_body, _ = call_json(f"{db}/api/v1/auth/csrf")
+        assert csrf_status == 200
+        csrf_token = csrf_body["csrf_token"]
+        username = f"demo_{suffix}"
+        password = "integration-demo-password"
+        status, _, _ = call_json(
+            f"{db}/api/v1/auth/register", method="POST",
+            body={"username": username, "password": password},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert status == 201
+        status, logged_in, _ = call_json(
+            f"{db}/api/v1/auth/login", method="POST",
+            body={"username": username, "password": password},
+            headers={"X-CSRF-Token": csrf_token},
+        )
+        assert status == 200
+        csrf_token = logged_in["csrf_token"]
         status, created, program_etag = call_json(
             f"{db}/api/v1/programs", method="POST",
             body={"name": f"integration-{suffix}", "source": "20 + 22", "description": "Live integration demo"},
+            headers={"X-CSRF-Token": csrf_token},
         )
         assert status == 201
         program = created["program"]
@@ -62,7 +85,7 @@ def main() -> int:
         print(f"Saved and reloaded program {program['name']} at revision {program['revision']}.")
 
         _, made, collection_etag = call_json(
-            f"{db}/api/v1/collections", method="POST", body={"name": f"integration-checks-{suffix}"}
+            f"{db}/api/v1/collections", method="POST", body={"name": f"integration-checks-{suffix}"}, headers={"X-CSRF-Token": csrf_token}
         )
         collection = made["collection"]
         collection_id = collection["id"]
@@ -73,7 +96,7 @@ def main() -> int:
         for case in cases:
             _, added, collection_etag = call_json(
                 f"{db}/api/v1/collections/{collection_id}/cases",
-                method="POST", body=case, headers={"If-Match": collection_etag},
+                method="POST", body=case, headers={"If-Match": collection_etag, "X-CSRF-Token": csrf_token},
             )
             collection = added["collection"]
         _, loaded, _ = call_json(f"{db}/api/v1/collections/{collection_id}")
@@ -97,13 +120,13 @@ def main() -> int:
         if collection_id:
             try:
                 _, current, etag = call_json(f"{db}/api/v1/collections/{collection_id}")
-                call_json(f"{db}/api/v1/collections/{collection_id}", method="DELETE", headers={"If-Match": etag})
+                call_json(f"{db}/api/v1/collections/{collection_id}", method="DELETE", headers={"If-Match": etag, "X-CSRF-Token": csrf_token})
             except Exception as error:
                 print(f"Cleanup note for collection: {error}")
         if program_id:
             try:
                 _, _, etag = call_json(f"{db}/api/v1/programs/{program_id}")
-                call_json(f"{db}/api/v1/programs/{program_id}", method="DELETE", headers={"If-Match": etag})
+                call_json(f"{db}/api/v1/programs/{program_id}", method="DELETE", headers={"If-Match": etag, "X-CSRF-Token": csrf_token})
             except Exception as error:
                 print(f"Cleanup note for program: {error}")
     return 0 if passed else 1

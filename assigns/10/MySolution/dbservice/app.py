@@ -13,7 +13,7 @@ from werkzeug.exceptions import BadRequest, HTTPException, RequestEntityTooLarge
 from .errors import ApiError
 from .lambda_rpc import register_rpc_routes
 from .service import DatabaseService
-from .store import SQLiteStore, Store
+from .store import MemoryStore, SQLiteStore, Store
 from .auth import Auth, csrf_cookie_name, is_loopback_request, session_cookie_name, PH, now, iso
 from .validation import (
     MAX_REQUEST_BYTES,
@@ -33,11 +33,33 @@ def create_app(store: Store | None = None) -> Flask:
     app.json.sort_keys = False
     repository = store if store is not None else SQLiteStore(__import__('os').environ.get('DATABASE_PATH', str(Path(__file__).resolve().parent.parent / 'data' / 'lambda_studio.sqlite3')))
     app.extensions["database_store"] = repository
+    anonymous_stores: dict[str, MemoryStore] = {}
+    app.extensions["anonymous_stores"] = anonymous_stores
     auth = Auth(repository)
     app.extensions["database_service"] = None
     app.extensions["auth"] = auth
     register_rpc_routes(app)
     studio_dir = Path(__file__).resolve().parent.parent / "studio"
+
+    @app.before_request
+    def require_https_off_loopback():
+        if not request.is_secure and not is_loopback_request():
+            return jsonify({"error": {"code": "https_required", "message": "HTTPS is required outside loopback development."}}), 400
+
+    @app.before_request
+    def prepare_anonymous_store():
+        anonymous_id = request.cookies.get("anonymous-id")
+        if not anonymous_id or len(anonymous_id) > 128:
+            anonymous_id = secrets.token_urlsafe(24)
+            g.new_anonymous_id = anonymous_id
+        g.anonymous_store = anonymous_stores.setdefault(anonymous_id, MemoryStore())
+
+    @app.after_request
+    def set_anonymous_cookie(response):
+        anonymous_id = g.get("new_anonymous_id")
+        if anonymous_id:
+            response.set_cookie("anonymous-id", anonymous_id, httponly=True, samesite="Lax", path="/")
+        return response
 
     @app.get("/")
     def studio_home():
@@ -115,11 +137,15 @@ def create_app(store: Store | None = None) -> Flask:
 
     @app.post("/api/v1/auth/register")
     def register():
-        auth.check_csrf(); body=json_body(); name,key=auth.normalize_username(body.get("username")); password=auth.validate_password(body.get("password"))
+        auth.check_csrf(); body=json_body(); name,key=auth.normalize_username(body.get("username")); password=auth.validate_password(body.get("password")); auth.throttle("register", key)
         db=repository.connect()
         try:
-            if not db.execute("SELECT 1 FROM accounts WHERE username_key=?",(key,)).fetchone():
-                db.execute("INSERT INTO accounts VALUES (?,?,?,?,?)",(secrets.token_urlsafe(18),name,key,PH.hash(password),iso(now()))); db.commit()
+            try:
+                if not db.execute("SELECT 1 FROM accounts WHERE username_key=?",(key,)).fetchone():
+                    db.execute("INSERT INTO accounts VALUES (?,?,?,?,?)",(secrets.token_urlsafe(18),name,key,PH.hash(password),iso(now()))); db.commit()
+            except sqlite3.IntegrityError:
+                db.rollback()
+            auth.successful_attempt("register", key)
         finally: db.close()
         return jsonify({"message":"If the account can be created, registration succeeded."}),201
 
@@ -130,27 +156,34 @@ def create_app(store: Store | None = None) -> Flask:
     @app.post("/api/v1/auth/logout")
     @auth.require
     def logout():
+        if not g.get("account_id"):
+            return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
         auth.check_csrf(); db=repository.connect(); db.execute("UPDATE sessions SET revoked=1 WHERE id=?",(g.session_id,)); db.commit(); db.close(); response=jsonify({"message":"Signed out."}); response.delete_cookie(session_cookie_name(),path="/"); response.delete_cookie("__Host-session",path="/"); response.delete_cookie("session",path="/"); return response
 
     @app.get("/api/v1/auth/me")
     @auth.require
     def me():
+        if not g.get("account_id"):
+            return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
         db=repository.connect(); row=db.execute("SELECT id,username FROM accounts WHERE id=?",(g.account_id,)).fetchone(); db.close(); return jsonify({"account":{"id":row['id'],"username":row['username']}})
 
     @app.put("/api/v1/auth/password")
     @auth.require
     def password_change():
-        auth.check_csrf(); body=json_body(); current=auth.validate_password(body.get('current_password')); new=auth.validate_password(body.get('new_password')); db=repository.connect(); row=db.execute("SELECT password_hash FROM accounts WHERE id=?",(g.account_id,)).fetchone()
+        if not g.get("account_id"):
+            return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
+        auth.check_csrf(); body=json_body(); current=auth.validate_password(body.get('current_password')); new=auth.validate_password(body.get('new_password')); auth.throttle("password", g.account_id); db=repository.connect(); row=db.execute("SELECT password_hash FROM accounts WHERE id=?",(g.account_id,)).fetchone()
         try: valid=PH.verify(row['password_hash'],current)
         except Exception: valid=False
-        if not valid: db.close(); raise ApiError(400,"invalid_credentials","Current password is incorrect.")
+        if not valid: db.close(); auth.failed_attempt("password", g.account_id); raise ApiError(400,"invalid_credentials","Current password is incorrect.")
+        auth.successful_attempt("password", g.account_id)
         db.execute("UPDATE accounts SET password_hash=? WHERE id=?",(PH.hash(new),g.account_id)); db.execute("UPDATE sessions SET revoked=1 WHERE account_id=?",(g.account_id,)); token=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32); t=now(); db.execute("INSERT INTO sessions(token_hash,account_id,csrf_hash,created_at,last_activity,expires_at) VALUES(?,?,?,?,?,?)",(__import__('hashlib').sha256(token.encode()).hexdigest(),g.account_id,__import__('hashlib').sha256(csrf.encode()).hexdigest(),iso(t),iso(t),iso(t+__import__('datetime').timedelta(hours=12)))); db.commit(); db.close(); response=jsonify({"message":"Password changed.","csrf_token":csrf}); return auth.set_cookie(response,token)
 
     @app.route("/api/v1/programs", methods=["GET", "POST"])
     @auth.require
     def programs():
-        if not g.get("account_id"): return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
-        repository.set_scope(g.account_id); service = DatabaseService(repository, g.account_id)
+        data_store = repository if g.get("account_id") else g.anonymous_store
+        data_store.set_scope(g.get("account_id")); service = DatabaseService(data_store, g.get("account_id") or "anonymous")
         if request.method == "POST":
             auth.check_csrf()
             return program_response(service.create_program(validate_program(json_body())), 201)
@@ -160,8 +193,8 @@ def create_app(store: Store | None = None) -> Flask:
     @app.route("/api/v1/programs/<record_id>", methods=["GET", "PUT", "DELETE"])
     @auth.require
     def program(record_id: str):
-        if not g.get("account_id"): return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
-        repository.set_scope(g.account_id); service = DatabaseService(repository, g.account_id)
+        data_store = repository if g.get("account_id") else g.anonymous_store
+        data_store.set_scope(g.get("account_id")); service = DatabaseService(data_store, g.get("account_id") or "anonymous")
         record_id = validate_identifier(record_id)
         if request.method == "GET":
             return program_response(service.get_program(record_id))
@@ -174,8 +207,8 @@ def create_app(store: Store | None = None) -> Flask:
     @app.route("/api/v1/collections", methods=["GET", "POST"])
     @auth.require
     def collections():
-        if not g.get("account_id"): return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
-        repository.set_scope(g.account_id); service = DatabaseService(repository, g.account_id)
+        data_store = repository if g.get("account_id") else g.anonymous_store
+        data_store.set_scope(g.get("account_id")); service = DatabaseService(data_store, g.get("account_id") or "anonymous")
         if request.method == "POST":
             auth.check_csrf()
             return collection_response(service.create_collection(validate_collection(json_body())), 201)
@@ -185,8 +218,8 @@ def create_app(store: Store | None = None) -> Flask:
     @app.route("/api/v1/collections/<collection_id>", methods=["GET", "PUT", "DELETE"])
     @auth.require
     def collection(collection_id: str):
-        if not g.get("account_id"): return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
-        repository.set_scope(g.account_id); service = DatabaseService(repository, g.account_id)
+        data_store = repository if g.get("account_id") else g.anonymous_store
+        data_store.set_scope(g.get("account_id")); service = DatabaseService(data_store, g.get("account_id") or "anonymous")
         collection_id = validate_identifier(collection_id)
         if request.method == "GET":
             return collection_response(service.get_collection(collection_id))
@@ -200,8 +233,8 @@ def create_app(store: Store | None = None) -> Flask:
     @app.route("/api/v1/collections/<collection_id>/cases", methods=["POST"])
     @auth.require
     def add_case(collection_id: str):
-        if not g.get("account_id"): return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
-        repository.set_scope(g.account_id); service = DatabaseService(repository, g.account_id); auth.check_csrf()
+        data_store = repository if g.get("account_id") else g.anonymous_store
+        data_store.set_scope(g.get("account_id")); service = DatabaseService(data_store, g.get("account_id") or "anonymous"); auth.check_csrf()
         row = service.add_case(
             validate_identifier(collection_id), validate_case(json_body()), request.headers.get("If-Match")
         )
@@ -210,8 +243,8 @@ def create_app(store: Store | None = None) -> Flask:
     @app.route("/api/v1/collections/<collection_id>/cases/<case_id>", methods=["PUT", "DELETE"])
     @auth.require
     def case(collection_id: str, case_id: str):
-        if not g.get("account_id"): return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
-        repository.set_scope(g.account_id); service = DatabaseService(repository, g.account_id); auth.check_csrf()
+        data_store = repository if g.get("account_id") else g.anonymous_store
+        data_store.set_scope(g.get("account_id")); service = DatabaseService(data_store, g.get("account_id") or "anonymous"); auth.check_csrf()
         collection_id = validate_identifier(collection_id)
         case_id = validate_identifier(case_id)
         if request.method == "PUT":

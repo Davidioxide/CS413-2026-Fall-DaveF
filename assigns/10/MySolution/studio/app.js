@@ -17,12 +17,25 @@ class AuthAdapter {
     this.csrfToken = body.csrf_token;
   }
   csrfHeaders() { return this.csrfToken ? { "X-CSRF-Token": this.csrfToken } : {}; }
+  async csrfRequest(path, options = {}) {
+    // A restored or long-lived browser page may still hold an expired token.
+    // Refresh before authentication, then retry once if the server rejects a
+    // token that became stale between bootstrap and submission.
+    await this.bootstrap();
+    try {
+      return await this.request(path, { ...options, headers: { ...(options.headers || {}), ...this.csrfHeaders() } });
+    } catch (error) {
+      if (error.status !== 403 || error.code !== "csrf_failed") throw error;
+      await this.bootstrap();
+      return this.request(path, { ...options, headers: { ...(options.headers || {}), ...this.csrfHeaders() } });
+    }
+  }
   async me() {
     try { this.account = (await this.request("/api/v1/auth/me")).account; return this.account; }
     catch (error) { if (error.status === 401) return null; throw error; }
   }
   async signIn(username, password) {
-    const body = await this.request("/api/v1/auth/login", { method: "POST", headers: this.csrfHeaders(), body: JSON.stringify({ username, password }) });
+    const body = await this.csrfRequest("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
     this.account = body.account; this.csrfToken = body.csrf_token;
     // Confirm that the browser retained the HttpOnly session cookie before
     // dismissing the auth screen.
@@ -31,7 +44,7 @@ class AuthAdapter {
     return current;
   }
   async register(username, password) {
-    await this.request("/api/v1/auth/register", { method: "POST", headers: this.csrfHeaders(), body: JSON.stringify({ username, password }) });
+    await this.csrfRequest("/api/v1/auth/register", { method: "POST", body: JSON.stringify({ username, password }) });
     return this.signIn(username, password);
   }
   async signOut() {
@@ -142,8 +155,13 @@ function showAuth(text = "") {
 function hideAuth() {
   $("#auth-panel").classList.add("hidden");
   $("#auth-message").textContent = "";
-  $("#account-status").textContent = `Signed in as ${auth.account.username}`;
-  $("#account-status").classList.remove("hidden"); $("#sign-out").classList.remove("hidden");
+  if (auth.account) {
+    $("#account-status").textContent = `Signed in as ${auth.account.username}`;
+    $("#account-status").classList.remove("hidden"); $("#sign-out").classList.remove("hidden"); $("#sign-in").classList.add("hidden");
+  } else {
+    $("#account-status").textContent = "Temporary workspace (not saved)";
+    $("#account-status").classList.remove("hidden"); $("#sign-in").classList.remove("hidden"); $("#sign-out").classList.add("hidden");
+  }
 }
 function switchAuthForm(registering) {
   $("#signin-form").classList.toggle("hidden", registering); $("#register-form").classList.toggle("hidden", !registering);
@@ -419,6 +437,8 @@ $("#case-list").addEventListener("click", (event) => {
 
 $("#show-signin").addEventListener("click", () => switchAuthForm(false));
 $("#show-register").addEventListener("click", () => switchAuthForm(true));
+$("#continue-anonymous").addEventListener("click", () => { hideAuth(); void refreshLists(); });
+$("#sign-in").addEventListener("click", () => showAuth());
 $("#signin-form").addEventListener("submit", async (event) => {
   event.preventDefault(); await authInitialization; $("#auth-message").textContent = "Signing in…";
   try { await auth.signIn($("#signin-username").value, $("#signin-password").value); hideAuth(); await refreshLists(); message("Signed in."); }
@@ -430,7 +450,7 @@ $("#register-form").addEventListener("submit", async (event) => {
   catch (error) { $("#auth-message").textContent = error.message; $("#auth-message").classList.add("error"); }
 });
 $("#sign-out").addEventListener("click", async () => {
-  try { await auth.signOut(); $("#account-status").classList.add("hidden"); $("#sign-out").classList.add("hidden"); showAuth("You have been signed out."); }
+  try { await auth.signOut(); window.location.reload(); }
   catch (error) { message(error.message, true); }
 });
 
@@ -441,6 +461,11 @@ authInitialization = (async function initialize() {
     $("#service-status").textContent = "Database service online";
     await auth.bootstrap();
     if (await auth.me()) { hideAuth(); await refreshLists(); }
-    else if (!auth.account) showAuth();
+    else if (!auth.account) { hideAuth(); await refreshLists(); }
   } catch (error) { $("#service-status").textContent = "Database service unavailable"; showAuth(error.message); }
 })();
+
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  authInitialization = authInitialization.then(() => auth.bootstrap());
+});

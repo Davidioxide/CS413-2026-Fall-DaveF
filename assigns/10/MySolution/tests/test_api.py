@@ -16,8 +16,14 @@ def signed_in(c, username='Alice_1'):
     assert response.status_code == 200
     return response.get_json()['csrf_token']
 
-def test_authentication_and_cookie_security():
-    c=client(); assert c.get('/api/v1/programs').status_code == 401
+def test_anonymous_workspace_is_available_without_durable_storage():
+    c=client(); assert c.get('/api/v1/programs').status_code == 200
+    token = csrf(c)
+    response = c.post('/api/v1/programs',json={'name':'temporary','source':'1'},headers={'X-CSRF-Token':token})
+    assert response.status_code == 201
+    db = c.application.extensions['database_store'].connect()
+    assert db.execute('SELECT count(*) FROM programs').fetchone()[0] == 0
+    db.close()
     token=signed_in(c); assert c.get('/api/v1/auth/me').get_json()['account']['username']=='Alice_1'
     response=c.post('/api/v1/programs',json={'name':'p','source':'1'},headers={'X-CSRF-Token':token})
     assert response.status_code==201
