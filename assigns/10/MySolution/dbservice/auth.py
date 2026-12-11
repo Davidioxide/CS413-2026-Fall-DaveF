@@ -152,9 +152,7 @@ class Auth:
                     db.execute("UPDATE sessions SET last_activity=? WHERE id=?",(iso(now()),row['id'])); db.commit()
                 else: row=None
                 db.close()
-            if not row:
-                g.account_id = None
-                return fn(*args, **kwargs)
+            if not row: return jsonify({"error":{"code":"authentication_required","message":"Sign in to continue."}}),401
             g.account_id=row['account_id']; g.csrf_hash=row['csrf_hash']; g.session_id=row['id']; return fn(*args,**kwargs)
         return wrapped
     def set_cookie(self, response, token):

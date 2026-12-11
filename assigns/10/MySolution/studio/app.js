@@ -155,13 +155,8 @@ function showAuth(text = "") {
 function hideAuth() {
   $("#auth-panel").classList.add("hidden");
   $("#auth-message").textContent = "";
-  if (auth.account) {
-    $("#account-status").textContent = `Signed in as ${auth.account.username}`;
-    $("#account-status").classList.remove("hidden"); $("#sign-out").classList.remove("hidden"); $("#sign-in").classList.add("hidden");
-  } else {
-    $("#account-status").textContent = "Temporary workspace (not saved)";
-    $("#account-status").classList.remove("hidden"); $("#sign-in").classList.remove("hidden"); $("#sign-out").classList.add("hidden");
-  }
+  $("#account-status").textContent = `Signed in as ${auth.account.username}`;
+  $("#account-status").classList.remove("hidden"); $("#sign-out").classList.remove("hidden");
 }
 function switchAuthForm(registering) {
   $("#signin-form").classList.toggle("hidden", registering); $("#register-form").classList.toggle("hidden", !registering);
@@ -437,8 +432,6 @@ $("#case-list").addEventListener("click", (event) => {
 
 $("#show-signin").addEventListener("click", () => switchAuthForm(false));
 $("#show-register").addEventListener("click", () => switchAuthForm(true));
-$("#continue-anonymous").addEventListener("click", () => { hideAuth(); void refreshLists(); });
-$("#sign-in").addEventListener("click", () => showAuth());
 $("#signin-form").addEventListener("submit", async (event) => {
   event.preventDefault(); await authInitialization; $("#auth-message").textContent = "Signing in…";
   try { await auth.signIn($("#signin-username").value, $("#signin-password").value); hideAuth(); await refreshLists(); message("Signed in."); }
@@ -461,7 +454,7 @@ authInitialization = (async function initialize() {
     $("#service-status").textContent = "Database service online";
     await auth.bootstrap();
     if (await auth.me()) { hideAuth(); await refreshLists(); }
-    else if (!auth.account) { hideAuth(); await refreshLists(); }
+    else if (!auth.account) showAuth();
   } catch (error) { $("#service-status").textContent = "Database service unavailable"; showAuth(error.message); }
 })();
 

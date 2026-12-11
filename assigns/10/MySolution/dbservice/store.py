@@ -71,24 +71,3 @@ class SQLiteStore:
         db = self.connect(); value = db.execute('PRAGMA integrity_check').fetchone()[0]; db.close(); return value
 
 Store = SQLiteStore
-
-
-class MemoryStore:
-    """Transient repository used for requests from anonymous browsers."""
-
-    def __init__(self):
-        self.programs = {}
-        self.collections = {}
-        self.snapshots = {}
-        self.snapshot_owners = {}
-        self.cursors = {}
-
-    @contextmanager
-    def transaction(self) -> Iterator[None]:
-        yield
-
-    def set_scope(self, _owner_id):
-        return None
-
-    def persist_new(self, _kind, _key, _owner):
-        return None

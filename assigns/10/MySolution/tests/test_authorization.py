@@ -15,14 +15,12 @@ def test_accounts_cannot_read_each_others_records(app):
     assert second.put(f"/api/v1/programs/{created['id']}", json={"name": "stolen", "source": "2"}, headers={"If-Match": '"1"', "X-CSRF-Token": second_token}).status_code == 404
 
 
-def test_nested_case_routes_are_available_anonymously(client):
-    token = client.get('/api/v1/auth/csrf').get_json()['csrf_token']
+def test_nested_case_routes_are_authenticated(client):
     response = client.post(
         "/api/v1/collections/example/cases",
         json={"name": "case", "source": "1", "expected": {"kind": "value", "value": "1"}},
-        headers={"X-CSRF-Token": token},
     )
-    assert response.status_code == 404
+    assert response.status_code == 401
 
 
 def test_authenticated_library_lists_use_the_validated_session(client):

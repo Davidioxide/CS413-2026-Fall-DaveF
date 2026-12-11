@@ -9,7 +9,7 @@
 <body>
   <header class="topbar">
     <div><p class="eyebrow">LAMBDA-studio · Assign09</p><h1>Program library</h1></div>
-    <div class="status"><span class="pulse"></span><span id="service-status">Checking LAMBDA-studio service…</span><span id="account-status" class="hidden"></span><button id="sign-in" class="secondary hidden" type="button">Sign in to save</button><button id="sign-out" class="secondary hidden" type="button">Sign out</button></div>
+    <div class="status"><span class="pulse"></span><span id="service-status">Checking LAMBDA-studio service…</span><span id="account-status" class="hidden"></span><button id="sign-out" class="secondary hidden" type="button">Sign out</button></div>
   </header>
   <main>
     <section id="auth-panel" class="auth-panel" aria-labelledby="auth-heading">
@@ -17,7 +17,6 @@
         <p class="eyebrow">Application account</p><h2 id="auth-heading">Sign in to LAMBDA-studio</h2>
         <p id="auth-intro" class="muted">Your saved programs and collections belong to your account.</p>
         <div class="auth-tabs"><button id="show-signin" class="secondary active" type="button">Sign in</button><button id="show-register" class="secondary" type="button">Create account</button></div>
-        <button id="continue-anonymous" class="secondary" type="button">Continue without an account</button>
         <form id="signin-form" class="auth-form">
           <label for="signin-username">Username</label><input id="signin-username" autocomplete="username" required maxlength="32">
           <label for="signin-password">Password</label><input id="signin-password" type="password" autocomplete="current-password" required maxlength="256">
